@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Bienvenue à l'ESIGELEC – Visite VR</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- A-Frame chargé depuis internet (version provisoire).
+       Pour travailler hors ligne, on le copiera plus tard dans lib/aframe.min.js. -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+
+  <script>
+  /* ======================================================================
+     1. RÉGLAGES : tout ce qu'on change souvent est ICI
+     ====================================================================== */
+
+  // Les textes affichés (FR puis EN). Les accents sont autorisés.
+  const TEXTES = {
+    titre:        "Bienvenue à l'ESIGELEC",
+    titreAnglais: "Welcome to ESIGELEC",
+    accroche:     "Prêt à découvrir l'école ?",
+    accrocheEN:   "Ready to discover the school?",
+    bouton:       "START",
+    aide:         "Visez START et appuyez sur la gâchette  ·  Aim at START and pull the trigger",
+    anniversaire: "125 ans  ·  1901 – 2026"
+  };
+
+  // Couleurs de la charte ESIGELEC.
+  const COULEURS = {
+    violet:      "#873d7f",
+    bleuFonce:   "#11447e",
+    turquoise:   "#2b8da3",
+    grisLilas:   "#e4dfec",
+    bleuClair:   "#c1def6",
+    bleuTresClair: "#e0f1f7",
+    blanc:       "#ffffff"
+  };
+
+  // Images. Si le fichier manque, le mot « ESIGELEC » est écrit à la place.
+  const IMAGES = {
+    logo: "logo-blanc.png"   // version BLANCHE du logo (fond foncé)
+  };
+
+  // Placement dans l'espace (en mètres).
+  const AFFICHAGE = {
+    distance: 2.5,        // distance entre le visiteur et le panneau
+    hauteurYeux: 1.6,     // hauteur du centre du panneau
+    largeur: 3.0          // largeur du panneau de texte
+  };
+
+  // Police : celle du système (pas de téléchargement, donc OK hors ligne).
+  const POLICE = "'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+
+
+  /* ======================================================================
+     2. CE QUI SE PASSE QUAND ON APPUIE SUR START
+     ====================================================================== */
+  function lancerLaSuite() {
+    console.log("START cliqué : lancement de la visite");
+    // PLUS TARD : afficher le choix du mode (Express / Exploration).
+    // Exemple : document.querySelector('#choix-mode').setAttribute('visible', true);
+  }
+
+
+  /* ======================================================================
+     3. OUTILS (pas besoin de les modifier pour changer textes ou couleurs)
+     ====================================================================== */
+
+  // Taille du dessin du panneau, en pixels (plus grand = plus net au casque).
+  const CANVAS_L = 2048;
+  const CANVAS_H = Math.round(CANVAS_L * 2 / 3);   // panneau en 3:2
+
+  // Hauteurs (en pixels du dessin) de chaque ligne du panneau, de haut en bas.
+  const MISE_EN_PAGE = {
+    logo:         { y: 150, hauteur: 150 },
+    titre:        { y: 380, taille: 128 },
+    titreAnglais: { y: 500, taille: 70 },
+    trait:        { y: 580 },
+    accroche:     { y: 665, taille: 64 },
+    accrocheEN:   { y: 745, taille: 50 },
+    bouton:       { y: 905, largeurPx: 620, hauteurPx: 170 },
+    aide:         { y: 1060, taille: 38 },
+    anniversaire: { y: 1230, taille: 36 }
+  };
+
+  // Transforme un canvas en texture nette pour le casque.
+  function faireTexture(canvas) {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;   // couleurs fidèles à la charte
+    tex.anisotropy = 8;                      // texte net même vu de biais
+    return tex;
+  }
+
+  // Écrit une ligne centrée. Si elle est trop longue, la police rétrécit.
+  function ecrireCentre(ctx, texte, y, taille, couleur, options) {
+    options = options || {};
+    const largeurMax = options.largeurMax || CANVAS_L * 0.82;
+    let t = taille;
+    do {
+      ctx.font = (options.style || "") + " " + (options.gras ? "700 " : "400 ") + t + "px " + POLICE;
+      t -= 2;
+    } while (ctx.measureText(texte).width > largeurMax && t > 10);
+    ctx.fillStyle = couleur;
+    ctx.globalAlpha = options.opacite || 1;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(texte, CANVAS_L / 2, y);
+    ctx.globalAlpha = 1;
+  }
+
+  // Rectangle à coins arrondis.
+  function rectangleArrondi(ctx, x, y, l, h, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, l, h, r);
+  }
+
+  // Convertit une hauteur du dessin (pixels) en hauteur dans la scène (mètres).
+  function pixelVersMetreY(yPx) {
+    const metresParPixel = AFFICHAGE.largeur / CANVAS_L;
+    return AFFICHAGE.hauteurYeux + (CANVAS_H / 2 - yPx) * metresParPixel;
+  }
+
+
+  /* ======================================================================
+     4. COMPOSANTS A-FRAME
+     ====================================================================== */
+
+  // Ciel en dégradé bleu foncé → violet (comme les diapositives de l'école).
+  AFRAME.registerComponent('ciel-degrade', {
+    init: function () {
+      const c = document.createElement('canvas');
+      c.width = 16; c.height = 1024;
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, 0, c.height);
+      g.addColorStop(0.00, COULEURS.bleuFonce);
+      g.addColorStop(0.32, COULEURS.bleuFonce);
+      g.addColorStop(0.72, COULEURS.violet);
+      g.addColorStop(1.00, COULEURS.violet);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, c.width, c.height);
+      this.el.addEventListener('loaded', () => this.appliquer(c));
+      if (this.el.hasLoaded) this.appliquer(c);
+    },
+    appliquer: function (c) {
+      const mesh = this.el.getObject3D('mesh');
+      if (!mesh) return;
+      mesh.material = new THREE.MeshBasicMaterial({ map: faireTexture(c), side: THREE.BackSide });
+    }
+  });
+
+  // Panneau principal : logo, titres, accroche, aide, « 125 ans ».
+  AFRAME.registerComponent('panneau-accueil', {
+    init: function () {
+      const el = this.el;
+      const c = document.createElement('canvas');
+      c.width = CANVAS_L; c.height = CANVAS_H;
+      this.canvas = c;
+
+      // Taille et position du panneau dans la scène.
+      el.setAttribute('geometry', { primitive: 'plane', width: AFFICHAGE.largeur,
+                                    height: AFFICHAGE.largeur * CANVAS_H / CANVAS_L });
+      el.setAttribute('position', { x: 0, y: AFFICHAGE.hauteurYeux, z: -AFFICHAGE.distance });
+
+      // On place le bouton START exactement dans l'espace réservé du dessin.
+      const bouton = document.querySelector('#bouton-start');
+      bouton.setAttribute('position', { x: 0, y: pixelVersMetreY(MISE_EN_PAGE.bouton.y),
+                                        z: -AFFICHAGE.distance + 0.02 });
+
+      // On charge le logo, puis on dessine (avec ou sans logo).
+      const logo = new Image();
+      logo.onload  = () => this.dessiner(logo);
+      logo.onerror = () => { console.warn("Logo introuvable : " + IMAGES.logo); this.dessiner(null); };
+      logo.src = IMAGES.logo;
+    },
+
+    dessiner: function (logo) {
+      const ctx = this.canvas.getContext('2d');
+      const M = MISE_EN_PAGE;
+      ctx.clearRect(0, 0, CANVAS_L, CANVAS_H);
+
+      // Carte semi-transparente derrière le texte (meilleure lisibilité).
+      rectangleArrondi(ctx, 40, 40, CANVAS_L - 80, CANVAS_H - 80, 90);
+      ctx.fillStyle = "rgba(17, 68, 126, 0.55)";
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "rgba(228, 223, 236, 0.35)";
+      ctx.stroke();
+
+      // Logo (en haut, centré).
+      if (logo) {
+        const h = M.logo.hauteur;
+        const l = h * logo.width / logo.height;
+        ctx.drawImage(logo, (CANVAS_L - l) / 2, M.logo.y - h / 2, l, h);
+      } else {
+        ecrireCentre(ctx, "ESIGELEC", M.logo.y, 72, COULEURS.blanc, { gras: true });
+      }
+
+      // Titres et accroche : du plus grand au plus discret.
+      ecrireCentre(ctx, TEXTES.titre,        M.titre.y,        M.titre.taille,        COULEURS.blanc,     { gras: true });
+      ecrireCentre(ctx, TEXTES.titreAnglais, M.titreAnglais.y, M.titreAnglais.taille, COULEURS.bleuClair);
+
+      // Petit trait turquoise de séparation.
+      rectangleArrondi(ctx, CANVAS_L / 2 - 110, M.trait.y - 5, 220, 10, 5);
+      ctx.fillStyle = COULEURS.turquoise;
+      ctx.fill();
+
+      ecrireCentre(ctx, TEXTES.accroche,   M.accroche.y,   M.accroche.taille,   COULEURS.blanc,         { opacite: 0.95 });
+      ecrireCentre(ctx, TEXTES.accrocheEN, M.accrocheEN.y, M.accrocheEN.taille, COULEURS.bleuTresClair, { style: "italic", opacite: 0.8 });
+
+      // (La place du bouton START est laissée vide : il est posé par-dessus.)
+
+      ecrireCentre(ctx, TEXTES.aide,         M.aide.y,         M.aide.taille,         COULEURS.bleuClair, { opacite: 0.85 });
+      ecrireCentre(ctx, TEXTES.anniversaire, M.anniversaire.y, M.anniversaire.taille, COULEURS.grisLilas, { opacite: 0.7 });
+
+      const mesh = this.el.getObject3D('mesh');
+      mesh.material = new THREE.MeshBasicMaterial({ map: faireTexture(this.canvas), transparent: true });
+    }
+  });
+
+  // Bouton START : change d'aspect au survol, lance la suite au clic.
+  AFRAME.registerComponent('bouton-start', {
+    init: function () {
+      const el = this.el;
+      const B = MISE_EN_PAGE.bouton;
+      const metresParPixel = AFFICHAGE.largeur / CANVAS_L;
+      el.setAttribute('geometry', { primitive: 'plane', width: B.largeurPx * metresParPixel,
+                                    height: B.hauteurPx * metresParPixel });
+
+      this.canvas = document.createElement('canvas');
+      this.canvas.width = B.largeurPx; this.canvas.height = B.hauteurPx;
+      this.texture = faireTexture(this.canvas);
+      this.dessiner(false);
+      el.getObject3D('mesh').material = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true });
+
+      this.dejaClique = false;
+      el.addEventListener('mouseenter', () => { this.dessiner(true);  el.object3D.scale.set(1.08, 1.08, 1); });
+      el.addEventListener('mouseleave', () => { this.dessiner(false); el.object3D.scale.set(1, 1, 1); });
+      el.addEventListener('click', () => {
+        if (this.dejaClique) return;   // évite un double lancement
+        this.dejaClique = true;
+        lancerLaSuite();
+      });
+    },
+
+    // survol = false : turquoise, texte blanc / survol = true : blanc, texte violet
+    dessiner: function (survol) {
+      const ctx = this.canvas.getContext('2d');
+      const l = this.canvas.width, h = this.canvas.height;
+      ctx.clearRect(0, 0, l, h);
+      rectangleArrondi(ctx, 6, 6, l - 12, h - 12, (h - 12) / 2);
+      ctx.fillStyle = survol ? COULEURS.blanc : COULEURS.turquoise;
+      ctx.fill();
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = survol ? COULEURS.turquoise : COULEURS.blanc;
+      ctx.stroke();
+      ctx.font = "700 92px " + POLICE;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = survol ? COULEURS.violet : COULEURS.blanc;
+      ctx.fillText(TEXTES.bouton, l / 2, h / 2 + 4);
+      this.texture.needsUpdate = true;
+    }
+  });
+  </script>
+</head>
+
+<body>
+  <!-- cursor + raycaster : le pointeur de la SOURIS sur PC.
+       Seuls les objets de classe "cliquable" réagissent. -->
+  <a-scene cursor="rayOrigin: mouse" raycaster="objects: .cliquable"
+           vr-mode-ui="enabled: true" loading-screen="dotsColor: #ffffff; backgroundColor: #11447e">
+
+    <!-- Fond : dégradé aux couleurs de l'école -->
+    <a-sky radius="50" ciel-degrade></a-sky>
+
+    <!-- Formes arrondies décoratives (comme sur les diapositives) -->
+    <a-circle segments="96" radius="1.6"  position="-2.9 2.9 -4.2" color="#e4dfec" opacity="0.14" transparent="true" shader="flat"></a-circle>
+    <a-circle segments="96" radius="2.1"  position="3.2 0.4 -4.4"  color="#e4dfec" opacity="0.10" transparent="true" shader="flat"></a-circle>
+    <a-circle segments="96" radius="0.55" position="2.7 2.9 -4.0"  color="#2b8da3" opacity="0.35" transparent="true" shader="flat"></a-circle>
+
+    <!-- Panneau de textes (dessiné par le composant panneau-accueil) -->
+    <a-entity id="panneau" panneau-accueil></a-entity>
+
+    <!-- Bouton START (placé automatiquement dans le panneau) -->
+    <a-entity id="bouton-start" class="cliquable" bouton-start></a-entity>
+
+    <!-- EMPLACEMENT RÉSERVÉ : bouton audio pour le discours d'accueil.
+         Quand le fichier sera prêt (ex. sons/accueil.mp3), décommenter et
+         l'ajouter dans <a-assets>. Il se place à droite de START.
+    <a-entity id="bouton-audio" class="cliquable"
+              geometry="primitive: circle; radius: 0.12"
+              material="color: #873d7f; shader: flat"
+              position="0.75 1.26 -2.48"
+              sound="src: url(sons/accueil.mp3); on: click"></a-entity>
+    -->
+
+    <!-- Caméra : le visiteur regarde autour de lui mais ne se déplace pas -->
+    <a-entity camera look-controls wasd-controls="enabled: false" position="0 1.6 0"></a-entity>
+
+    <!-- Manettes du Quest : un rayon laser par main.
+         model: false = pas de téléchargement du modèle 3D (marche hors ligne). -->
+    <a-entity laser-controls="hand: right; model: false" raycaster="objects: .cliquable; lineColor: #c1def6"></a-entity>
+    <a-entity laser-controls="hand: left;  model: false" raycaster="objects: .cliquable; lineColor: #c1def6"></a-entity>
+  </a-scene>
+</body>
+</html>
